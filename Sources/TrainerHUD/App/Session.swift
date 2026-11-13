@@ -11,6 +11,12 @@ final class Session {
     private var controllers: [UUID: ZwiftControllerDevice] = [:]
     private var pedalPowerAt = Date.distantPast
     private var trainerPowerAt = Date.distantPast
+    private var latestPedalPower: Int?
+    private var latestPedalCadence: Int?
+    private var pedalCadenceAt = Date.distantPast
+    private var latestTrainerPower: Int?
+    private var powerMatcher = PowerMatcher()
+    private var commandedErg: Int?
     private var lastTrainerSpeedAt = Date.distantPast
     var onDevicesChanged: (() -> Void)?
     private let library = WorkoutLibrary()
@@ -33,9 +39,10 @@ final class Session {
     private func tick() {
         state.tick()
         driveWorkout()
+        updatePowerMatching()
         if state.timerRunning, Int(state.elapsed) % 10 == 0, state.power > 0 || state.cadence > 0 {
             let target = state.workoutTargetWatts(ftp: settings.ftpWatts).map { " target=\($0)" } ?? ""
-            Log.info("Ride \(state.elapsedString) power=\(state.power) 3s=\(state.power3s) src=\(state.powerSource) cad=\(state.cadence) hr=\(state.heartRate) mode=\(state.mode.rawValue)\(target) ftp=\(settings.ftpWatts)")
+            Log.info("Ride \(state.elapsedString) power=\(state.power) 3s=\(state.power3s) src=\(state.powerSource) cad=\(state.cadence) hr=\(state.heartRate) mode=\(state.mode.rawValue)\(target) ftp=\(settings.ftpWatts) pedal=\(latestPedalPower ?? -1) trainer=\(latestTrainerPower ?? -1) command=\(commandedErg ?? -1) pedalAge=\(Int(Date().timeIntervalSince(pedalPowerAt))) trainerAge=\(Int(Date().timeIntervalSince(trainerPowerAt)))")
         }
         let now = Date()
         for (_, c) in controllers where c.checkStall(now: now) {
@@ -79,6 +86,7 @@ final class Session {
         if state.mode == .erg {
             state.mode = .sim
             state.showToast("SIM mode", seconds: 1)
+            resetPowerMatching()
             trainer?.setErg(watts: nil)
         }
         trainer?.setGear(ratioX10000: currentGearRatioX10000())
@@ -103,10 +111,11 @@ final class Session {
     func setErg(enabled: Bool) {
         if enabled {
             state.mode = .erg
-            trainer?.setErg(watts: state.ergTarget)
+            sendErgTarget()
             state.showToast("ERG \(state.ergTarget) W", seconds: 1.5)
         } else {
             state.mode = .sim
+            resetPowerMatching()
             trainer?.setErg(watts: nil)
             state.showToast("SIM mode", seconds: 1)
         }
@@ -131,7 +140,7 @@ final class Session {
             state.ergBias += harder ? 5 : -5
             let t = state.workoutTargetWatts(ftp: settings.ftpWatts)!
             state.ergTarget = t
-            trainer?.setErg(watts: t)
+            sendErgTarget()
             state.showToast("ERG \(t) W (\(state.ergBias >= 0 ? "+" : "")\(state.ergBias))", seconds: 1.2)
         } else {
             setErgTarget(state.ergTarget + (harder ? 5 : -5))
@@ -142,7 +151,46 @@ final class Session {
     func setErgTarget(_ watts: Int) {
         state.ergTarget = min(max(watts, 30), 1500)
         settings.ergTargetWatts = state.ergTarget
-        if state.mode == .erg { trainer?.setErg(watts: state.ergTarget) }
+        if state.mode == .erg { sendErgTarget() }
+    }
+
+    private func resetPowerMatching() {
+        powerMatcher.reset()
+        commandedErg = nil
+    }
+
+    private func sendErgTarget() {
+        powerMatcher.reset()
+        guard trainer?.hasFTMSControl == true else { commandedErg = nil; return }
+        commandedErg = state.ergTarget
+        trainer?.setErg(watts: state.ergTarget)
+    }
+
+    private func updatePowerMatching() {
+        guard state.mode == .erg, !state.workoutPaused, trainer?.hasFTMSControl == true,
+              state.trainerStatus == .ready || state.trainerStatus == .connected else {
+            resetPowerMatching()
+            return
+        }
+        let now = Date()
+        let fresh = now.timeIntervalSince(pedalPowerAt) < 3
+        let cadence = now.timeIntervalSince(pedalCadenceAt) < 3
+            ? latestPedalCadence
+            : (now.timeIntervalSince(lastCadenceAt) < 3 ? state.cadence : nil)
+        let watts: Int
+        if settings.pedalPowerMatching {
+            watts = powerMatcher.update(target: state.ergTarget,
+                pedalWatts: fresh ? latestPedalPower : nil,
+                cadence: cadence,
+                now: now.timeIntervalSinceReferenceDate)
+        } else {
+            powerMatcher.reset()
+            watts = state.ergTarget
+        }
+        guard watts != commandedErg else { return }
+        commandedErg = watts
+        trainer?.setErg(watts: watts)
+        Log.info("ERG match target=\(state.ergTarget) command=\(watts) pedal=\(fresh ? latestPedalPower ?? -1 : -1) trainer=\(latestTrainerPower ?? -1)")
     }
 
     func gearSettingsChanged() {
@@ -199,6 +247,7 @@ final class Session {
             state.showToast("Can't read \(url.lastPathComponent)")
             return
         }
+        resetPowerMatching()
         loadedAt = Date()
         dismissedWorkout = nil
         state.workout = w
@@ -274,7 +323,7 @@ final class Session {
             }
         } else if let target, target != state.ergTarget {
             state.ergTarget = target
-            if state.mode == .erg { trainer?.setErg(watts: target) }
+            if state.mode == .erg { sendErgTarget() }
         }
     }
 
@@ -308,7 +357,10 @@ final class Session {
             controllers[id] = c
             state.controllerStatuses[id.uuidString] = .connecting
         case is HeartRateDevice: state.heartRateStatus = .connecting
-        case is PowerMeterDevice: state.powerMeterStatus = .connecting
+        case is PowerMeterDevice:
+            pedalPowerAt = .distantPast
+            pedalCadenceAt = .distantPast
+            state.powerMeterStatus = .connecting
         default: break
         }
     }
@@ -326,11 +378,15 @@ final class Session {
     func handlerDropped(_ h: DeviceHandler, id: UUID) {
         switch h {
         case is TrainerDevice:
+            resetPowerMatching()
             state.trainerStatus = .connecting
             state.trainerHasZwiftProtocol = false
         case is ZwiftControllerDevice: state.controllerStatuses[id.uuidString] = .connecting
         case is HeartRateDevice: state.heartRateStatus = .connecting; state.heartRate = 0
-        case is PowerMeterDevice: state.powerMeterStatus = .connecting
+        case is PowerMeterDevice:
+            pedalPowerAt = .distantPast
+            pedalCadenceAt = .distantPast
+            state.powerMeterStatus = .connecting
         default: break
         }
     }
@@ -338,6 +394,7 @@ final class Session {
     func handlerDisconnected(_ h: DeviceHandler, id: UUID) {
         switch h {
         case is TrainerDevice:
+            resetPowerMatching()
             trainer = nil
             state.trainerStatus = .disconnected
             state.trainerHasZwiftProtocol = false
@@ -347,7 +404,10 @@ final class Session {
             state.controllerStatuses[id.uuidString] = nil
             state.controllerBattery[id.uuidString] = nil
         case is HeartRateDevice: state.heartRateStatus = .disconnected; state.heartRate = 0
-        case is PowerMeterDevice: state.powerMeterStatus = .disconnected
+        case is PowerMeterDevice:
+            pedalPowerAt = .distantPast
+            pedalCadenceAt = .distantPast
+            state.powerMeterStatus = .disconnected
         default: break
         }
     }
@@ -357,6 +417,7 @@ final class Session {
     }
 
     func trainerZwiftReady(_ ready: Bool) {
+        resetPowerMatching()
         state.trainerHasZwiftProtocol = ready
         state.trainerStatus = .ready
         if ready {
@@ -372,9 +433,10 @@ final class Session {
     func trainerReport(power: Int?, cadence: Int?, speedKmh: Double?, resistance: Int?, source: String) {
         if state.trainerStatus == .connected { state.trainerStatus = .ready }
         let pedalsFresh = Date().timeIntervalSince(pedalPowerAt) < 3
-        if let power, !(settings.preferPedalsForPower && pedalsFresh) {
+        if let power {
             trainerPowerAt = Date()
-            state.updatePower(power, source: "trainer")
+            latestTrainerPower = power
+            if !(settings.preferPedalsForPower && pedalsFresh) { state.updatePower(power, source: "trainer") }
         }
         if let cadence, !(settings.preferPedalsForPower && pedalsFresh && source != "ftms") {
             lastCadenceAt = Date()
@@ -400,6 +462,8 @@ final class Session {
 
     func powerMeterReport(power: Int, cadence: Int?) {
         pedalPowerAt = Date()
+        latestPedalPower = power
+        if let cadence { latestPedalCadence = cadence; pedalCadenceAt = Date() }
         if settings.preferPedalsForPower || Date().timeIntervalSince(trainerPowerAt) > 3 {
             state.updatePower(power, source: "pedals")
             if let cadence { lastCadenceAt = Date(); state.updateCadence(cadence) }

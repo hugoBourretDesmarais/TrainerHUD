@@ -7,6 +7,8 @@ enum SelfTest {
             if cond() { print("ok   \(name)") } else { failures += 1; print("FAIL \(name) \(detail())") }
         }
 
+        check("power matching", PowerMatcherSelfTest.run())
+
         let zwo = """
         <workout_file><name>Test 3x1</name><sportType>bike</sportType><workout>
         <Warmup Duration="600" PowerLow="0.5" PowerHigh="0.7"/>

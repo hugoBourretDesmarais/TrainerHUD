@@ -116,6 +116,7 @@ final class Settings: ObservableObject {
     @Published var hapticOnShift: Bool { didSet { save() } }
     @Published var buttonActions: [ControllerButton: ButtonAction] { didSet { save() } }
 
+    @Published var pedalPowerMatching: Bool { didSet { save() } }
     @Published var preferPedalsForPower: Bool { didSet { save() } }
     @Published var autoConnect: Bool { didSet { save() } }
     @Published var rememberedTrainer: String? { didSet { save() } }
@@ -176,6 +177,7 @@ final class Settings: ObservableObject {
         }
         buttonActions = actions
 
+        pedalPowerMatching = bool("pedalPowerMatching", true)
         preferPedalsForPower = bool("preferPedalsForPower", true)
         autoConnect = bool("autoConnect", true)
         rememberedTrainer = d.string(forKey: "rememberedTrainer")
@@ -227,6 +229,7 @@ final class Settings: ObservableObject {
         d.set(controllerKeepAlive, forKey: "controllerKeepAlive")
         d.set(hapticOnShift, forKey: "hapticOnShift")
         d.set(Dictionary(uniqueKeysWithValues: buttonActions.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: "buttonActions")
+        d.set(pedalPowerMatching, forKey: "pedalPowerMatching")
         d.set(preferPedalsForPower, forKey: "preferPedalsForPower")
         d.set(autoConnect, forKey: "autoConnect")
         d.set(rememberedTrainer, forKey: "rememberedTrainer")

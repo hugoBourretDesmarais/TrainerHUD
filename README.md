@@ -38,6 +38,13 @@ Needs macOS 14+ and the Xcode Command Line Tools. Allow Bluetooth when asked.
 
 Settings: FTP, max HR, weights, gear table, overlay fields, button mapping, Click v2 mode.
 
+“Match ERG to pedal power” is enabled by default. With fresh pedal power and cadence,
+steady ERG intervals gradually correct the trainer command toward the pedal reading.
+The workout target and manual ±5 W bias stay unchanged. Corrections settle after target
+changes and are limited to 2 W per 5 seconds, up to 15% or 30 W. Coasting, low cadence
+or lost pedal data restores the unadjusted target. Disable the setting to use native ERG.
+Logs include pedal watts, trainer watts, sensor ages and the actual resistance command.
+
 ## Zwift Click v2
 
 Zwift locks the **left** puck (−): it goes quiet a minute after connecting unless you rode in Zwift

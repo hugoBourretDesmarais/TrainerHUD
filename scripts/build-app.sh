@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
-swift build -c "$CONFIG" 2>&1 | grep -vE "^\s*$" || true
+swift build -c "$CONFIG"
 BIN=".build/$CONFIG/TrainerHUD"
 [ -x "$BIN" ] || { echo "build failed"; exit 1; }
 APP="build/TrainerHUD.app"
@@ -40,8 +40,8 @@ PLIST
 echo -n "APPL????" > "$APP/Contents/PkgInfo"
 # A stable identity keeps the macOS Bluetooth permission across rebuilds (ad-hoc signatures re-prompt every time).
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "TrainerHUD Dev"; then
-  codesign --force --sign "TrainerHUD Dev" --identifier com.hugob.TrainerHUD "$APP" 2>&1 | grep -v "replacing existing" || true
+  codesign --force --sign "TrainerHUD Dev" --identifier com.hugob.TrainerHUD "$APP"
 else
-  codesign --force --sign - --identifier com.hugob.TrainerHUD "$APP" >/dev/null 2>&1 || echo "warning: codesign failed"
+  codesign --force --sign - --identifier com.hugob.TrainerHUD "$APP"
 fi
 echo "Built $APP"

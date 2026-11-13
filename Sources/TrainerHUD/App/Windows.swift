@@ -223,6 +223,8 @@ struct SettingsView: View {
             Section("Connection") {
                 Toggle("Auto-connect remembered devices", isOn: $settings.autoConnect)
                 Toggle("Prefer pedals/power meter over trainer for power & cadence", isOn: $settings.preferPedalsForPower)
+                Toggle("Match ERG to pedal power", isOn: $settings.pedalPowerMatching)
+                    .help("Gradually adjusts resistance to match your pedal power meter. Falls back to the workout target if the pedal signal is lost.")
                 Button("Forget all remembered devices") {
                     settings.rememberedTrainer = nil
                     settings.rememberedHeartRate = nil
